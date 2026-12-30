@@ -2,9 +2,10 @@
 
 > **Deliberately vulnerable. For lab intrusion detection and prevention tests only.**
 >
-> This app logs a request header through **log4j-core 2.14.1**, which is vulnerable to
-> **CVE-2021-44228 (Log4Shell)**: a `${jndi:...}` lookup in a logged value is resolved as the line
-> is written. Never run it where anything untrusted can reach it, and never give it a route out.
+> This app logs a request header through log4j-core, at the version `app/Dockerfile` pins. Its
+> vulnerable build, **2.14.1**, is vulnerable to **CVE-2021-44228 (Log4Shell)**: a `${jndi:...}`
+> lookup in a logged value is resolved as the line is written. Its fixed build is 2.17.1, and a
+> revert of the fix makes it vulnerable again. Never run it where anything untrusted can reach it, and never give it a route out.
 > The repository holds no exploit payload: no LDAP or RMI server, no class to load and no gadget
 > chain. It exists so that a network intrusion detection and prevention system has a real,
 > known-vulnerable workload to detect an attack on, and then to block it.
