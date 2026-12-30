@@ -1,0 +1,22 @@
+# The app, deliberately vulnerable, in a namespace of its own on the lab's workload cluster, with
+# nothing that publishes it: no Ingress and no LoadBalancer Service. Only the probe in the same
+# namespace reaches it, and it reaches nothing at all.
+#
+# Pinned by digest once a build is promoted: the lab builds the image (../builds), Kargo makes each
+# build Freight (../promotion), and promoting it opens a pull request that sets the digest here.
+# Merging it is the deploy. Until the first promotion the image is the tag vcf, the newest build.
+#
+# This file is laid out as Kargo writes it, its list unindented, with no comment inside the list:
+# a promotion then changes only the digest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: log4shell
+resources:
+- namespace.yaml
+- app.yaml
+- probe.yaml
+- network-policy.yaml
+images:
+- name: log4shell-app
+  newName: harbor.apps.lab.dreamfold.dev/log4shell/app
+  newTag: vcf

@@ -1,0 +1,94 @@
+# The app reaches nothing: a ${jndi:} lookup it resolves finds no DNS and no LDAP server, so no
+# class or reply ever comes back. The probe reaches the app and the cluster's DNS alone, and nothing
+# else reaches the app. Three layers, as the lab's other apps have them: the developer's allow rules
+# in Antrea's application tier, the Kubernetes NetworkPolicy that takes all egress from the app,
+# which Antrea evaluates after that tier, and the platform engineer's default deny in the baseline
+# tier, evaluated last.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-no-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: log4shell
+  policyTypes: [Egress]
+---
+apiVersion: crd.antrea.io/v1beta1
+kind: NetworkPolicy
+metadata:
+  name: probe-to-app
+spec:
+  tier: application
+  priority: 10
+  appliedTo:
+    - podSelector:
+        matchLabels:
+          app: log4shell-probe
+  egress:
+    - name: app
+      action: Allow
+      to:
+        - podSelector:
+            matchLabels:
+              app: log4shell
+      ports:
+        - protocol: TCP
+          port: 8080
+    - name: kube-dns
+      action: Allow
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: crd.antrea.io/v1beta1
+kind: NetworkPolicy
+metadata:
+  name: app-from-probe
+spec:
+  tier: application
+  priority: 10
+  appliedTo:
+    - podSelector:
+        matchLabels:
+          app: log4shell
+  ingress:
+    - name: probe
+      action: Allow
+      from:
+        - podSelector:
+            matchLabels:
+              app: log4shell-probe
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# A node always reaches its own pods, so the kubelet's readiness probe is not affected.
+apiVersion: crd.antrea.io/v1beta1
+kind: ClusterNetworkPolicy
+metadata:
+  name: log4shell-default-deny
+spec:
+  tier: baseline
+  priority: 10
+  appliedTo:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: log4shell
+  ingress:
+    - name: default-deny-ingress
+      action: Drop
+      enableLogging: true
+  egress:
+    - name: default-deny-egress
+      action: Drop
+      enableLogging: true

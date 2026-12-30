@@ -1,0 +1,53 @@
+# The one client the app has: an idle pod the lab runs its requests from, a clean one and one that
+# carries a ${jndi:} lookup. It runs on another node than the app, so each request crosses between
+# the nodes' virtual machines, where vDefend Distributed IDS/IPS inspects it on the receiving node's
+# vNIC; a request between two pods on one node never leaves that node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: probe
+  labels:
+    app: log4shell-probe
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: log4shell-probe
+  template:
+    metadata:
+      labels:
+        app: log4shell-probe
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: log4shell
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: alpine/k8s:1.36.7
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
