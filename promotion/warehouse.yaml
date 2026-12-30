@@ -1,0 +1,17 @@
+# Each build becomes Freight: the image the tag vcf points to, which every build moves to itself.
+# Kargo reads only that one tag, never the newest of every tag, so it reads no build but the newest.
+# An image without the annotation org.opencontainers.image.revision reads as '', so the test asks
+# for a commit.
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Warehouse
+metadata:
+  name: log4shell
+spec:
+  subscriptions:
+    - image:
+        repoURL: harbor.apps.lab.dreamfold.dev/log4shell/app
+        imageSelectionStrategy: Digest
+        constraint: vcf
+  freightCreationCriteria:
+    expression: >-
+      imageFrom('harbor.apps.lab.dreamfold.dev/log4shell/app').Annotations['org.opencontainers.image.revision'] != ''

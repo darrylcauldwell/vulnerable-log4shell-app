@@ -1,0 +1,73 @@
+# The lab, promoted to by hand. A promotion pins the Freight's digest in deploy/kustomization.yaml
+# on a branch from the head of vcf and opens a pull request; merging it is the deploy, which Argo CD
+# rolls out, and the promotion ends with the merge. Kargo watches no Argo CD Application: the lab's
+# Argo CD runs on the Supervisor, outside this cluster.
+#
+# The commit is the revision annotation the image's manifest carries; the tag the Freight records
+# is vcf, which every build moves. A commit can look like a number, so it appears only inside
+# longer strings: an expression that is a whole field and looks like a number becomes one.
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Stage
+metadata:
+  name: lab
+spec:
+  requestedFreight:
+    - origin:
+        kind: Warehouse
+        name: log4shell
+      sources:
+        direct: true
+  promotionTemplate:
+    spec:
+      vars:
+        - name: repoURL
+          value: https://github.com/darrylcauldwell/vulnerable-log4shell-app.git
+        - name: branch
+          value: vcf
+        - name: image
+          value: harbor.apps.lab.dreamfold.dev/log4shell/app
+      steps:
+        - uses: git-clone
+          config:
+            repoURL: ${{ vars.repoURL }}
+            checkout:
+              - branch: ${{ vars.branch }}
+                path: ./src
+        - uses: kustomize-set-image
+          config:
+            path: ./src/deploy
+            images:
+              - image: log4shell-app
+                newName: ${{ vars.image }}
+                digest: ${{ imageFrom(vars.image).Digest }}
+        # Skipped when the file already pins this digest, and the steps after it with it.
+        - uses: git-commit
+          as: commit
+          config:
+            path: ./src
+            message: "chore: image built from ${{ imageFrom(vars.image).Annotations['org.opencontainers.image.revision'] }}"
+        - uses: git-push
+          as: push
+          if: ${{ status('commit') != 'Skipped' }}
+          config:
+            path: ./src
+            generateTargetBranch: true
+        - uses: git-open-pr
+          as: open-pr
+          if: ${{ status('commit') != 'Skipped' }}
+          config:
+            repoURL: ${{ vars.repoURL }}
+            provider: github
+            sourceBranch: ${{ outputs.push.branch }}
+            targetBranch: ${{ vars.branch }}
+            title: "Deploy the image built from ${{ imageFrom(vars.image).Annotations['org.opencontainers.image.revision'] }}"
+            description: >-
+              Freight ${{ ctx.targetFreight.name }}, promoted to the Stage ${{ ctx.stage }} by Kargo: the
+              image the lab built from ${{ imageFrom(vars.image).Annotations['org.opencontainers.image.revision'] }} and pushed to
+              ${{ vars.image }}. Merging this deploys it: Argo CD rolls the app out at this digest.
+        - uses: git-wait-for-pr
+          if: ${{ status('open-pr') != 'Skipped' }}
+          config:
+            repoURL: ${{ vars.repoURL }}
+            provider: github
+            prNumber: ${{ outputs['open-pr'].pr.id }}
