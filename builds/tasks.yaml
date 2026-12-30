@@ -1,0 +1,117 @@
+# Build and push the image. The step fetches the commit into its own scratch volume, so a run claims
+# no volume and needs no storage class.
+#
+# BuildKit runs inside the step, started by buildctl-daemonless.sh, and exits with it. It runs
+# privileged, as root: rootless BuildKit needs unprivileged user namespaces, which the clusters'
+# Ubuntu 24.04 nodes restrict. The namespace holds nothing else.
+#
+# The lab's root CA, which signed Harbor's certificate, is needed twice: buildkitd.toml covers
+# requests to the registry, but not the bearer-token request to Harbor's /service/token, which
+# fails with x509 unless the CA is in SSL_CERT_FILE too.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: buildkit
+spec:
+  description: Build one image from its Dockerfile with BuildKit, push it, and return its digest.
+  params:
+    - name: url
+      description: HTTPS URL of the repository.
+    - name: revision
+      description: The commit to build.
+    - name: context
+      description: The directory that holds the Dockerfile, relative to the repository's root.
+    - name: image
+      description: The image to push, with its tag.
+  results:
+    - name: digest
+      description: The digest of the image pushed.
+  volumes:
+    - name: source
+      emptyDir: {}
+    - name: buildkit
+      configMap:
+        name: buildkit
+    - name: harbor-push
+      secret:
+        secretName: harbor-push
+        items:
+          - key: .dockerconfigjson
+            path: config.json
+  steps:
+    - name: clone
+      image: alpine/git:2.52.0
+      workingDir: /source
+      env:
+        - name: HOME
+          value: /tmp
+      volumeMounts:
+        - name: source
+          mountPath: /source
+      script: |
+        #!/bin/sh
+        set -eu
+        git init -q .
+        git remote add origin "$(params.url)"
+        git fetch -q --depth 1 origin "$(params.revision)"
+        git checkout -q FETCH_HEAD
+        git log -1 --format='%H %s'
+    - name: build
+      image: moby/buildkit:v0.33.1
+      securityContext:
+        privileged: true
+      computeResources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+      env:
+        - name: BUILDKITD_FLAGS
+          value: --config /etc/buildkit/buildkitd.toml
+        - name: DOCKER_CONFIG
+          value: /etc/harbor-push
+        # The lab's Maven mirror, when its network blocks Maven Central: passed to the Dockerfile's
+        # build argument, whose default is Maven Central. The jars' checksums are checked either way.
+        - name: MAVEN_REPOSITORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: build-settings
+              key: maven-repository-url
+              optional: true
+      volumeMounts:
+        - name: source
+          mountPath: /source
+          readOnly: true
+        - name: buildkit
+          mountPath: /etc/buildkit
+        - name: harbor-push
+          mountPath: /etc/harbor-push
+      script: |
+        #!/bin/sh
+        set -eu
+        cat /etc/ssl/certs/ca-certificates.crt /etc/buildkit/ca.crt > /tmp/ca-bundle.crt
+        export SSL_CERT_FILE=/tmp/ca-bundle.crt
+        context="/source/$(params.context)"
+        set --
+        [ -z "${MAVEN_REPOSITORY_URL:-}" ] || set -- "$@" --opt "build-arg:MAVEN_REPOSITORY_URL=$MAVEN_REPOSITORY_URL"
+        # The build time and the commit, as OCI labels and as annotations on the manifest. The
+        # lab's Kargo follows the image's tag vcf, the newest build, and reads the commit from the
+        # manifest's annotation, never from a label.
+        created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        image="$(params.image)"
+        newest="${image%:*}:vcf"
+        set -- "$@" --opt "label:org.opencontainers.image.created=$created" \
+          --opt "label:org.opencontainers.image.revision=$(params.revision)"
+        buildctl-daemonless.sh build \
+          --frontend dockerfile.v0 \
+          --local context="$context" \
+          --local dockerfile="$context" \
+          "$@" \
+          --output "type=image,\"name=$image,$newest\",push=true,annotation.org.opencontainers.image.created=$created,annotation.org.opencontainers.image.revision=$(params.revision)" \
+          --metadata-file /tmp/metadata.json
+        digest=$(sed -n 's/.*"containerimage.digest": *"\(sha256:[0-9a-f]*\)".*/\1/p' /tmp/metadata.json | head -n 1)
+        [ -n "$digest" ] || { echo "BuildKit's metadata names no digest:"; cat /tmp/metadata.json; exit 1; }
+        echo "$(params.image) is $digest"
+        printf '%s' "$digest" > "$(results.digest.path)"

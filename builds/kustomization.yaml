@@ -1,0 +1,17 @@
+# The app's image builds, on the lab's shared-services cluster: a poller that watches the vcf
+# branch, and the Tekton Pipeline it starts, which builds the image from app/Dockerfile and pushes
+# it to the lab's Harbor. Kargo makes each build Freight (../promotion); promoting it opens the pull
+# request that deploys it. README.md has the flow.
+#
+# The lab's bootstrap makes what is the lab's rather than the app's, and changes with each build of
+# the lab: this namespace, privileged for BuildKit; the ConfigMap build-settings with the registry
+# to push to; the ConfigMap buildkit with the lab's root CA; and the key-value secret
+# secret-store.yaml reads.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: log4shell-builds
+resources:
+  - secret-store.yaml
+  - tasks.yaml
+  - pipeline.yaml
+  - poller.yaml

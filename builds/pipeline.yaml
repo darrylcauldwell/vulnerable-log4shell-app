@@ -1,0 +1,31 @@
+# One commit in, one image out. Kargo, not the pipeline, proposes the deploy (../promotion).
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: log4shell-image
+spec:
+  params:
+    - name: repo-url
+      description: HTTPS URL of the repository.
+    - name: revision
+      description: The commit to build.
+    - name: tag
+      description: The image's tag, the commit's short name.
+    - name: registry
+      description: The registry and project the image is pushed to.
+  results:
+    - name: digest
+      value: $(tasks.build-app.results.digest)
+  tasks:
+    - name: build-app
+      taskRef:
+        name: buildkit
+      params:
+        - name: url
+          value: $(params.repo-url)
+        - name: revision
+          value: $(params.revision)
+        - name: context
+          value: app
+        - name: image
+          value: $(params.registry)/app:$(params.tag)
